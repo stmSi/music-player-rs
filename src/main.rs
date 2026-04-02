@@ -40,6 +40,8 @@ const PLAYLIST_EXTENSIONS: &[&str] = &["m3u", "m3u8"];
 const DIRECT_PLAY_EXTENSIONS: &[&str] = &["flac", "mp3", "wav"];
 const TICK_RATE: Duration = Duration::from_millis(200);
 const SPINNER_FRAMES: &[&str] = &["-", "\\", "|", "/"];
+const FFMPEG_DOWNLOAD_URL: &str = "https://ffmpeg.org/download.html";
+const YTDLP_DOWNLOAD_URL: &str = "https://github.com/yt-dlp/yt-dlp";
 
 type AppTerminal = Terminal<CrosstermBackend<Stdout>>;
 
@@ -126,6 +128,26 @@ fn handle_key_event(app: &mut App, audio: &mut AudioEngine, key: KeyEvent) {
 
     if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
         app.should_quit = true;
+        return;
+    }
+
+    if app.warning.is_some() {
+        let handled = match key.code {
+            KeyCode::Char('q') => {
+                app.should_quit = true;
+                true
+            }
+            KeyCode::Esc | KeyCode::Enter | KeyCode::Char(' ') => {
+                app.dismiss_warning();
+                true
+            }
+            _ => true,
+        };
+
+        if handled {
+            app.last_key = format_key(key);
+        }
+
         return;
     }
 
@@ -308,6 +330,17 @@ fn handle_mouse_event(app: &mut App, audio: &mut AudioEngine, mouse: MouseEvent)
 }
 
 fn try_handle_mouse_event(app: &mut App, audio: &mut AudioEngine, mouse: MouseEvent) -> Result<()> {
+    if app.warning.is_some() {
+        if matches!(
+            mouse.kind,
+            MouseEventKind::Down(MouseButton::Left) | MouseEventKind::Down(MouseButton::Right)
+        ) {
+            app.dismiss_warning();
+            app.last_key = format_mouse(mouse);
+        }
+        return Ok(());
+    }
+
     if app.input_mode != InputMode::Normal || app.loading.is_some() {
         return Ok(());
     }
@@ -558,6 +591,10 @@ fn render(frame: &mut Frame<'_>, app: &mut App) {
     if app.loading.is_some() {
         render_loading_overlay(frame, app);
     }
+
+    if app.warning.is_some() {
+        render_dependency_warning(frame, app);
+    }
 }
 
 fn render_browser(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
@@ -789,9 +826,38 @@ fn render_loading_overlay(frame: &mut Frame<'_>, app: &App) {
     frame.render_widget(overlay, area);
 }
 
+fn render_dependency_warning(frame: &mut Frame<'_>, app: &App) {
+    let Some(warning) = app.warning.as_ref() else {
+        return;
+    };
+
+    let area = centered_rect(76, 36, frame.area());
+    frame.render_widget(Clear, area);
+
+    let popup = Paragraph::new(warning.lines())
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(Color::LightRed))
+                .title(Line::from(vec![Span::styled(
+                    warning.title.as_str(),
+                    Style::default()
+                        .fg(Color::LightRed)
+                        .add_modifier(Modifier::BOLD),
+                )])),
+        )
+        .wrap(Wrap { trim: true });
+
+    frame.render_widget(popup, area);
+}
+
 fn report(app: &mut App, result: Result<()>) {
     if let Err(error) = result {
-        app.status = format!("{error:#}");
+        let message = format!("{error:#}");
+        if let Some(warning) = dependency_warning_from_message(&message) {
+            app.warning = Some(warning);
+        }
+        app.status = message;
     }
 }
 
@@ -830,6 +896,94 @@ impl LoadingState {
 
     fn spinner(&self) -> &'static str {
         SPINNER_FRAMES[self.spinner_frame]
+    }
+}
+
+#[derive(Clone)]
+struct DependencyWarning {
+    title: String,
+    message: String,
+    secondary_message: Option<String>,
+    primary_name: &'static str,
+    primary_url: &'static str,
+    secondary_name: Option<&'static str>,
+    secondary_url: Option<&'static str>,
+}
+
+impl DependencyWarning {
+    fn missing_ffmpeg(reason: impl Into<String>) -> Self {
+        Self {
+            title: String::from("ffmpeg Required"),
+            message: reason.into(),
+            secondary_message: Some(String::from(
+                "Direct audio files still work, but video files and YouTube playback need ffmpeg.",
+            )),
+            primary_name: "ffmpeg",
+            primary_url: FFMPEG_DOWNLOAD_URL,
+            secondary_name: None,
+            secondary_url: None,
+        }
+    }
+
+    fn missing_ytdlp(reason: impl Into<String>) -> Self {
+        Self {
+            title: String::from("yt-dlp Required"),
+            message: reason.into(),
+            secondary_message: Some(String::from(
+                "YouTube playback needs yt-dlp for downloads and ffmpeg for conversion.",
+            )),
+            primary_name: "yt-dlp",
+            primary_url: YTDLP_DOWNLOAD_URL,
+            secondary_name: Some("ffmpeg"),
+            secondary_url: Some(FFMPEG_DOWNLOAD_URL),
+        }
+    }
+
+    fn lines(&self) -> Vec<Line<'static>> {
+        let label_style = Style::default()
+            .fg(Color::LightYellow)
+            .add_modifier(Modifier::BOLD);
+        let text_style = Style::default().fg(Color::White);
+        let note_style = Style::default().fg(Color::Gray);
+        let link_style = Style::default()
+            .fg(Color::LightCyan)
+            .add_modifier(Modifier::UNDERLINED);
+
+        let mut lines = vec![
+            Line::from(vec![Span::styled(self.message.clone(), text_style)]),
+        ];
+
+        if let Some(secondary_message) = &self.secondary_message {
+            lines.push(Line::default());
+            lines.push(Line::from(vec![Span::styled(
+                secondary_message.clone(),
+                note_style,
+            )]));
+        }
+
+        lines.push(Line::default());
+        lines.push(Line::from(vec![
+            Span::styled(
+                format!("Download {}: ", self.primary_name),
+                label_style,
+            ),
+            Span::styled(self.primary_url.to_string(), link_style),
+        ]));
+
+        if let (Some(name), Some(url)) = (self.secondary_name, self.secondary_url) {
+            lines.push(Line::from(vec![
+                Span::styled(format!("Download {name}: "), label_style),
+                Span::styled(url.to_string(), link_style),
+            ]));
+        }
+
+        lines.push(Line::default());
+        lines.push(Line::from(vec![Span::styled(
+            "Press Enter, Space, Esc, or click to dismiss.",
+            note_style,
+        )]));
+
+        lines
     }
 }
 
@@ -1096,8 +1250,10 @@ struct App {
     pending_g: bool,
     last_key: String,
     loading: Option<LoadingState>,
+    warning: Option<DependencyWarning>,
     input_mode: InputMode,
     youtube_input: String,
+    ffmpeg_available: bool,
 }
 
 impl App {
@@ -1115,6 +1271,12 @@ impl App {
         } else {
             format!("Browsing {}", library_root.display())
         };
+        let ffmpeg_available = command_available("ffmpeg");
+        let warning = (!ffmpeg_available).then(|| {
+            DependencyWarning::missing_ffmpeg(
+                "ffmpeg was not found on PATH. Video extraction and YouTube playback will not work until it is installed.",
+            )
+        });
 
         Ok(Self {
             current_dir: library_root.clone(),
@@ -1138,9 +1300,15 @@ impl App {
             pending_g: false,
             last_key: String::from("-"),
             loading: None,
+            warning,
             input_mode: InputMode::Normal,
             youtube_input: String::new(),
+            ffmpeg_available,
         })
+    }
+
+    fn dismiss_warning(&mut self) {
+        self.warning = None;
     }
 
     fn current_track(&self) -> Option<&Track> {
@@ -1415,6 +1583,14 @@ impl App {
     }
 
     fn start_youtube_input(&mut self) {
+        if !self.ffmpeg_available {
+            self.warning = Some(DependencyWarning::missing_ffmpeg(
+                "YouTube playback needs ffmpeg to convert downloaded media into playable audio.",
+            ));
+            self.status = String::from("ffmpeg not found");
+            return;
+        }
+
         self.input_mode = InputMode::YoutubeUrl;
         self.youtube_input.clear();
         self.status = String::from("Paste a YouTube URL and press Enter");
@@ -1575,10 +1751,24 @@ impl App {
             .context("queue index is out of bounds")?;
 
         if let TrackSource::YoutubePending { url } = &track.source {
+            if !self.ffmpeg_available {
+                self.warning = Some(DependencyWarning::missing_ffmpeg(
+                    "YouTube playback needs ffmpeg to convert the downloaded media.",
+                ));
+                self.status = String::from("ffmpeg not found");
+                return Ok(());
+            }
             return self.start_queue_youtube_track_loading(audio, index, url.clone(), track);
         }
 
         if track.needs_transcode() {
+            if !self.ffmpeg_available {
+                self.warning = Some(DependencyWarning::missing_ffmpeg(
+                    "This media file needs ffmpeg to extract playable audio from its container.",
+                ));
+                self.status = String::from("ffmpeg not found");
+                return Ok(());
+            }
             return self.start_queue_track_loading(audio, index);
         }
 
@@ -1805,6 +1995,9 @@ impl App {
                 self.started_at = None;
                 self.elapsed_before_pause = Duration::ZERO;
                 self.current_duration = None;
+                if let Some(warning) = dependency_warning_from_message(&message) {
+                    self.warning = Some(warning);
+                }
                 self.status = message;
                 Ok(())
             }
@@ -2853,6 +3046,31 @@ fn ensure_ytdlp_binary(cache_dir: &Path) -> Result<PathBuf> {
     })?;
 
     Ok(installed_path)
+}
+
+fn command_available(command: &str) -> bool {
+    Command::new(command).arg("-version").output().is_ok()
+}
+
+fn dependency_warning_from_message(message: &str) -> Option<DependencyWarning> {
+    let lower = message.to_ascii_lowercase();
+
+    if lower.contains("failed to start ffmpeg")
+        || lower.contains("ffmpeg not found")
+        || lower.contains("ffmpeg is required")
+    {
+        Some(DependencyWarning::missing_ffmpeg(
+            "ffmpeg is required for media extraction and YouTube conversion, but it is not available right now.",
+        ))
+    } else if lower.contains("failed to install yt-dlp")
+        || (lower.contains("failed to start") && lower.contains("yt-dlp"))
+    {
+        Some(DependencyWarning::missing_ytdlp(
+            "yt-dlp could not be installed or started, so YouTube downloads cannot continue.",
+        ))
+    } else {
+        None
+    }
 }
 
 fn youtube_video_options() -> VideoOptions {

@@ -18,14 +18,20 @@ It can:
 
 ## Requirements
 
+For running prebuilt release binaries:
+
+- [`ffmpeg`](https://ffmpeg.org/download.html) available on `PATH`
+
+For building from source:
+
 - Rust toolchain
-- `ffmpeg` available on `PATH`
-- an audio output device
+- [`ffmpeg`](https://ffmpeg.org/download.html) available on `PATH`
 
 Notes:
 
-- Local video and some non-direct audio formats are converted through `ffmpeg`.
-- On first YouTube use, the app installs a local `yt-dlp` binary into its cache directory automatically.
+- Local video and some non-direct audio formats are converted through [`ffmpeg`](https://ffmpeg.org/download.html).
+- [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) is not bundled in release archives; the app installs a local copy into its cache directory automatically on first YouTube use.
+- [`ffmpeg`](https://ffmpeg.org/download.html) is not bundled in release archives; users should install it themselves because shipping per-platform `ffmpeg` binaries would make releases much heavier and more fragile.
 
 ## Run
 
@@ -62,27 +68,6 @@ You can also point it at a file path; the app will use that file's parent direct
 - mouse wheel: move the browser selection
 - click or drag the progress bar: seek within the current track
 
-## Supported Media
-
-The browser includes both audio and common video containers, including:
-
-- `mp3`
-- `flac`
-- `wav`
-- `m4a`
-- `ogg`
-- `opus`
-- `aac`
-- `mp4`
-- `mkv`
-- `webm`
-- `mov`
-- `avi`
-- `mpeg`
-- `mpg`
-- `m3u`
-- `m3u8`
-
 Direct playback is used where possible. Formats outside the direct-play set are prepared in the background while the UI shows a loading spinner.
 
 ## Playlists
@@ -98,17 +83,4 @@ The app supports standard M3U playlists.
 
 Press `y`, paste a YouTube URL, and press `Enter`.
 
-The app fetches video metadata, downloads the best available audio stream with `yt-dlp`, converts it to a cached MP3, and then plays it through the same queue system as local media.
-
-## GitHub Actions
-
-The repo includes two GitHub Actions workflows:
-
-- `.github/workflows/ci.yml`: runs `cargo fmt --check`, `cargo check`, and `cargo test` on pushes and pull requests
-- `.github/workflows/release.yml`: on pushes to `master` or `main`, creates the next `vX.Y.Z` tag, builds release binaries for Linux, macOS, and Windows, and publishes them to a GitHub release
-
-Tag behavior:
-
-- If the pushed commit already has a `v*` tag, that tag is reused.
-- If no release tags exist yet, the first release tag is `v` plus the Cargo package version.
-- After that, each new push increments the patch version automatically.
+The app fetches video metadata, downloads the best available audio stream with [`yt-dlp`](https://github.com/yt-dlp/yt-dlp), converts it to a cached MP3, and then plays it through the same queue system as local media.
