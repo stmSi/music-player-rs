@@ -2,6 +2,8 @@
 
 A terminal music player built with `ratatui`.
 
+![music-player-rs screenshot](./screenshot.png)
+
 It can:
 
 - browse local folders and media files
@@ -97,3 +99,16 @@ The app supports standard M3U playlists.
 Press `y`, paste a YouTube URL, and press `Enter`.
 
 The app fetches video metadata, downloads the best available audio stream with `yt-dlp`, converts it to a cached MP3, and then plays it through the same queue system as local media.
+
+## GitHub Actions
+
+The repo includes two GitHub Actions workflows:
+
+- `.github/workflows/ci.yml`: runs `cargo fmt --check`, `cargo check`, and `cargo test` on pushes and pull requests
+- `.github/workflows/release.yml`: on pushes to `master` or `main`, creates the next `vX.Y.Z` tag, builds release binaries for Linux, macOS, and Windows, and publishes them to a GitHub release
+
+Tag behavior:
+
+- If the pushed commit already has a `v*` tag, that tag is reused.
+- If no release tags exist yet, the first release tag is `v` plus the Cargo package version.
+- After that, each new push increments the patch version automatically.
